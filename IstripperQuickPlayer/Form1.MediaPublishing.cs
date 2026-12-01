@@ -14,6 +14,8 @@ public partial class Form1
     private CancellationTokenSource? mediaPublishingLifetime;
     private SystemMediaTransportControls? windowsMediaControls;
 
+    private bool mediaSeekEnabled;
+
     private void ConfigureMediaPublishing()
     {
         // API-only mode has other, process-local overrides on Settings.Default.
@@ -57,6 +59,7 @@ public partial class Form1
             return;
         try
         {
+            SetMediaSeeking(controls, false);
             controls.ButtonPressed -= WindowsMediaButtonPressed;
             controls.IsEnabled = false;
             controls.PlaybackStatus = MediaPlaybackStatus.Closed;
@@ -74,15 +77,40 @@ public partial class Form1
         SystemMediaTransportControlsButtonPressedEventArgs args)
     {
         var button = args.Button;
-        if (button is not (SystemMediaTransportControlsButton.Play or SystemMediaTransportControlsButton.Pause))
-            return;
         try
         {
             await InvokeAsync(async cancellation =>
             {
-                if (sender == windowsMediaControls && mediaPublishingLifetime != null &&
-                    !panicActive && RestApiPlaybackControlAvailable(false, out _))
-                    await TogglePlaybackPauseAsync(button == SystemMediaTransportControlsButton.Pause);
+                if (sender != windowsMediaControls || mediaPublishingLifetime == null || panicActive)
+                    return;
+                switch (button)
+                {
+                    case SystemMediaTransportControlsButton.Previous:
+                        if (mediaSeekEnabled)
+                            await SeekRestApiPlaybackAsync(new ApiSeekRequest(0, null));
+                        break;
+                    case SystemMediaTransportControlsButton.Next:
+                        await ExecuteRestApiActionAsync("next-card");
+                        break;
+                    case SystemMediaTransportControlsButton.Rewind:
+                    case SystemMediaTransportControlsButton.FastForward:
+                        if (mediaSeekEnabled && RestApiPlaybackControlAvailable(true, out _))
+                        {
+                            int seconds = button == SystemMediaTransportControlsButton.Rewind ? -10 : 10;
+                            if (customPlayer != null)
+                                customPlayer.SeekBy(seconds);
+                            else
+                                await RunPlaybackOperationAsync(token => SeekAbsoluteAsync(
+                                    (int)Math.Clamp((long)RequirePlaybackResult("IStripperGetElapsedMilliseconds") +
+                                        seconds * 1000, 0, int.MaxValue), token));
+                        }
+                        break;
+                    case SystemMediaTransportControlsButton.Play:
+                    case SystemMediaTransportControlsButton.Pause:
+                        if (RestApiPlaybackControlAvailable(false, out _))
+                            await TogglePlaybackPauseAsync(button == SystemMediaTransportControlsButton.Pause);
+                        break;
+                }
             });
         }
         catch (Exception ex)
@@ -91,9 +119,43 @@ public partial class Form1
         }
     }
 
+    private void SetMediaSeeking(SystemMediaTransportControls controls, bool enabled)
+    {
+        if (enabled == mediaSeekEnabled)
+            return;
+        if (enabled)
+            controls.PlaybackPositionChangeRequested += WindowsMediaPositionRequested;
+        else
+            controls.PlaybackPositionChangeRequested -= WindowsMediaPositionRequested;
+        controls.IsPreviousEnabled = enabled;
+        controls.IsRewindEnabled = enabled;
+        controls.IsFastForwardEnabled = enabled;
+        mediaSeekEnabled = enabled;
+    }
+
+    private async void WindowsMediaPositionRequested(SystemMediaTransportControls sender,
+        PlaybackPositionChangeRequestedEventArgs args)
+    {
+        int target = (int)Math.Clamp(args.RequestedPlaybackPosition.TotalMilliseconds, 0, int.MaxValue);
+        try
+        {
+            await InvokeAsync(async cancellation =>
+            {
+                if (sender == windowsMediaControls && mediaPublishingLifetime != null &&
+                    !panicActive && mediaSeekEnabled)
+                    await SeekRestApiPlaybackAsync(new ApiSeekRequest(target, null));
+            });
+        }
+        catch (Exception ex)
+        {
+            Debug.WriteLine($"Could not seek from Windows media controls: {ex.Message}");
+        }
+    }
+
     private sealed record PublishedStatus(PublishedPlayback? Playing, PublishedPlayer? Player);
-    private sealed record PublishedPlayback(string? State, string? Model, string? Outfit, string? CardName, string? CardTag);
-    private sealed record PublishedPlayer(bool Panic);
+    private sealed record PublishedPlayback(string? State, string? Model, string? Outfit, string? CardName, string? CardTag,
+        int ElapsedMilliseconds, int DurationMilliseconds, double Speed);
+    private sealed record PublishedPlayer(bool Panic, bool SeekReady, bool PlaybackControlsAvailable);
 
     private static RandomAccessStreamReference? CreateCardThumbnail(string? cardTag)
     {
@@ -156,7 +218,7 @@ public partial class Form1
                         ClearWindowsMediaStatus();
                         last = null;
                     }
-                    else if (playback != last)
+                    else
                     {
                         if (windowsMediaControls == null)
                         {
@@ -164,17 +226,39 @@ public partial class Form1
                             windowsMediaControls.ButtonPressed += WindowsMediaButtonPressed;
                             windowsMediaControls.IsPlayEnabled = true;
                             windowsMediaControls.IsPauseEnabled = true;
+                            windowsMediaControls.IsNextEnabled = true;
                         }
-                        var updater = windowsMediaControls.DisplayUpdater;
-                        updater.Type = MediaPlaybackType.Music;
-                        updater.MusicProperties.Title = playback.Outfit ?? playback.CardName ?? "";
-                        updater.MusicProperties.Artist = playback.Model ?? "";
-                        if (last == null || playback.CardTag != last.CardTag)
-                            updater.Thumbnail = CreateCardThumbnail(playback.CardTag);
-                        updater.Update();
-                        windowsMediaControls.PlaybackStatus = playback.State == "playing"
-                            ? MediaPlaybackStatus.Playing : MediaPlaybackStatus.Paused;
-                        windowsMediaControls.IsEnabled = true;
+                        if (last == null || playback.CardTag != last.CardTag || playback.Model != last.Model ||
+                            playback.Outfit != last.Outfit || playback.CardName != last.CardName)
+                        {
+                            var updater = windowsMediaControls.DisplayUpdater;
+                            updater.Type = MediaPlaybackType.Music;
+                            updater.MusicProperties.Title = playback.Outfit ?? playback.CardName ?? "";
+                            updater.MusicProperties.Artist = playback.Model ?? "";
+                            if (last == null || playback.CardTag != last.CardTag)
+                                updater.Thumbnail = CreateCardThumbnail(playback.CardTag);
+                            updater.Update();
+                        }
+                        int duration = Math.Max(0, playback.DurationMilliseconds);
+                        bool canSeek = duration > 0 && status.Player.SeekReady &&
+                            status.Player.PlaybackControlsAvailable && RestApiPlaybackControlAvailable(true, out _);
+                        SetMediaSeeking(windowsMediaControls, canSeek);
+                        var end = TimeSpan.FromMilliseconds(duration);
+                        windowsMediaControls.UpdateTimelineProperties(new SystemMediaTransportControlsTimelineProperties
+                        {
+                            StartTime = TimeSpan.Zero,
+                            EndTime = end,
+                            MinSeekTime = TimeSpan.Zero,
+                            MaxSeekTime = canSeek ? end : TimeSpan.Zero,
+                            Position = TimeSpan.FromMilliseconds(Math.Clamp(playback.ElapsedMilliseconds, 0, duration))
+                        });
+                        if (playback.Speed > 0 && playback.Speed != last?.Speed)
+                            windowsMediaControls.PlaybackRate = playback.Speed;
+                        if (playback.State != last?.State)
+                            windowsMediaControls.PlaybackStatus = playback.State == "playing"
+                                ? MediaPlaybackStatus.Playing : MediaPlaybackStatus.Paused;
+                        if (last == null)
+                            windowsMediaControls.IsEnabled = true;
                         last = playback;
                     }
                 }

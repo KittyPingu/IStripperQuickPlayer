@@ -5065,7 +5065,7 @@ namespace IStripperQuickPlayer
             decoder == 1 && result == unchecked((int)0x80070032);
 
         private static bool SeekTargetReachesEnd(int target, int total) =>
-            total > 0 && target >= Math.Max(0, total - 1_000);
+            target > 0 && total > 0 && target >= Math.Max(0, total - 1_000);
 
         private void WakePlaybackTimeline()
         {
