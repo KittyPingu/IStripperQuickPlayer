@@ -158,6 +158,16 @@ jobs:
           }
           Copy-Item "IstripperQuickPlayer\dependencies\*" $publishDir -Force
 
+      - name: Verify Now Playing launcher before packaging
+        shell: pwsh
+        run: |
+          $launcher = "$env:GITHUB_WORKSPACE\artifacts\publish\QuickPlayer.NowPlaying.exe"
+          if (-not (Test-Path -LiteralPath $launcher -PathType Leaf)) {
+            throw "QuickPlayer.NowPlaying.exe is missing from the installer input."
+          }
+          $check = Start-Process -FilePath $launcher -ArgumentList "--verify-api-options" -Wait -PassThru
+          exit $check.ExitCode
+
       - name: Publish shader video streamer example
         shell: pwsh
         run: |
