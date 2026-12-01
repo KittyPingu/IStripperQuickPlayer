@@ -7,6 +7,10 @@
 A Windows companion for browsing your local iStripper library, launching the
 card or clip you want, and controlling compatible desktop playback.
 
+The installer also includes [QuickPlayer Now Playing](#quickplayer-now-playing),
+a lightweight tray app that shows the current model, show and cover in Windows
+media controls while the full player is closed.
+
 This project is licensed under GNU AGPL-3.0. The optional Training Studio
 YOLO26 benchmark uses Ultralytics code, pretrained weights, and fine-tuned
 models under Ultralytics' AGPL-3.0 terms. YOLO benchmark outputs are research
