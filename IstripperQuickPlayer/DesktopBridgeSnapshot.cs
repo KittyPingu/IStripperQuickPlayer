@@ -8,6 +8,8 @@ internal sealed record DesktopBridgeSnapshot(ulong Sequence, ulong Instance,
     string Monitor, int SeekReady, int ReadinessMask, ulong Request)
 {
     internal const int PacketSize = 2208;
+    internal const int PacketSizeWithContentBounds = PacketSize + 16;
+    internal Rectangle ContentBounds { get; init; }
     internal static byte[] CreatePacket(int size)
     {
         byte[] packet = new byte[size];
@@ -17,7 +19,8 @@ internal sealed record DesktopBridgeSnapshot(ulong Sequence, ulong Instance,
     }
     internal static DesktopBridgeSnapshot Parse(byte[] packet)
     {
-        if (packet.Length != PacketSize || BitConverter.ToUInt32(packet, 0) != PacketSize ||
+        if (packet.Length is not (PacketSize or PacketSizeWithContentBounds) ||
+            BitConverter.ToUInt32(packet, 0) != packet.Length ||
             BitConverter.ToUInt32(packet, 4) != 1) throw new InvalidDataException("Invalid desktop snapshot.");
         string Text(int offset, int capacity) => Encoding.Unicode.GetString(packet,
             offset, capacity * 2).Split('\0')[0];
@@ -30,7 +33,14 @@ internal sealed record DesktopBridgeSnapshot(ulong Sequence, ulong Instance,
                 BitConverter.ToInt32(packet, 72), BitConverter.ToInt32(packet, 76)),
             BitConverter.ToUInt32(packet, 80), BitConverter.ToUInt32(packet, 84) != 0,
             Text(88, 32), BitConverter.ToInt32(packet, 48), BitConverter.ToInt32(packet, 52),
-            BitConverter.ToUInt64(packet, 2200));
+            BitConverter.ToUInt64(packet, 2200))
+        {
+            ContentBounds = packet.Length == PacketSizeWithContentBounds
+                ? Rectangle.FromLTRB(BitConverter.ToInt32(packet, 2208),
+                    BitConverter.ToInt32(packet, 2212), BitConverter.ToInt32(packet, 2216),
+                    BitConverter.ToInt32(packet, 2220))
+                : Rectangle.Empty
+        };
     }
     internal static byte[] Selection(ulong instance, long request, string path)
     {
@@ -40,5 +50,16 @@ internal sealed record DesktopBridgeSnapshot(ulong Sequence, ulong Instance,
         BitConverter.GetBytes(request).CopyTo(packet, 16);
         Encoding.Unicode.GetBytes(path).CopyTo(packet, 24);
         return packet;
+    }
+
+    internal static bool VerifyContentBounds()
+    {
+        byte[] extended = CreatePacket(PacketSizeWithContentBounds);
+        BitConverter.GetBytes(-800).CopyTo(extended, 2208);
+        BitConverter.GetBytes(160).CopyTo(extended, 2212);
+        BitConverter.GetBytes(-320).CopyTo(extended, 2216);
+        BitConverter.GetBytes(760).CopyTo(extended, 2220);
+        return Parse(extended).ContentBounds == new Rectangle(-800, 160, 480, 600) &&
+            Parse(CreatePacket(PacketSize)).ContentBounds.IsEmpty;
     }
 }

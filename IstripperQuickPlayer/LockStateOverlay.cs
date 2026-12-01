@@ -11,6 +11,7 @@ internal sealed class LockStateOverlay : Form
     private const int WsExToolWindow = 0x80;
     private const int WsExLayered = 0x80000;
     private const int WsExNoActivate = 0x08000000;
+    private const int DwmExtendedFrameBounds = 9;
     private static LockStateOverlay? current;
 
     private readonly bool locked;
@@ -18,9 +19,11 @@ internal sealed class LockStateOverlay : Form
     private readonly string? text;
     private readonly bool statusText;
     private readonly System.Windows.Forms.Timer closeTimer = new() { Interval = 900 };
+    private readonly System.Windows.Forms.Timer? imageLayoutTimer;
 
     private LockStateOverlay(Rectangle bounds, bool locked, Image? image = null,
-        string? text = null, bool statusText = false)
+        string? text = null, bool statusText = false, Func<Rectangle>? getClipBounds = null,
+        bool largeImage = false)
     {
         this.locked = locked;
         this.image = image == null ? null : new Bitmap(image);
@@ -39,16 +42,49 @@ internal sealed class LockStateOverlay : Form
         ShowInTaskbar = false;
         StartPosition = FormStartPosition.Manual;
         TopMost = true;
-        Bounds = bounds;
+        if (!bounds.IsEmpty)
+            Bounds = bounds;
+
+        if (this.image is Image cover && getClipBounds != null)
+        {
+            imageLayoutTimer = new() { Interval = 60 };
+            imageLayoutTimer.Tick += (_, _) => TryPresentImage();
+            Shown += (_, _) =>
+            {
+                closeTimer.Start();
+                imageLayoutTimer.Start();
+                TryPresentImage();
+            };
+
+            void TryPresentImage()
+            {
+                Rectangle clip = getClipBounds();
+                Rectangle layout = clip.IsEmpty ? Rectangle.Empty :
+                    CalculateImageBounds(clip, cover.Size, Screen.FromRectangle(clip).WorkingArea,
+                        largeImage);
+                if (layout.IsEmpty)
+                    return;
+
+                imageLayoutTimer.Stop();
+                Bounds = layout;
+                ApplyRoundedRegion();
+                Opacity = 0.88;
+                closeTimer.Stop();
+                closeTimer.Start();
+            }
+        }
+        else
+        {
+            Shown += (_, _) =>
+            {
+                ApplyRoundedRegion();
+                Refresh();
+                Opacity = 0.88;
+                closeTimer.Start();
+            };
+        }
 
         closeTimer.Tick += (_, _) => Close();
-        Shown += (_, _) =>
-        {
-            ApplyRoundedRegion();
-            Refresh();
-            Opacity = 0.88;
-            closeTimer.Start();
-        };
         FormClosed += (_, _) =>
         {
             closeTimer.Dispose();
@@ -62,14 +98,24 @@ internal sealed class LockStateOverlay : Form
     protected override void Dispose(bool disposing)
     {
         if (disposing)
+        {
             image?.Dispose();
+            imageLayoutTimer?.Dispose();
+        }
         base.Dispose(disposing);
+    }
+
+    protected override void OnDpiChanged(DpiChangedEventArgs e)
+    {
+        if (image != null)
+            e.Cancel = true; // Image layout is calculated in physical pixels.
+        base.OnDpiChanged(e);
     }
 
     private void ApplyRoundedRegion()
     {
         using GraphicsPath path = new();
-        float corner = ClientSize.Width * 0.14f;
+        float corner = Math.Min(ClientSize.Width, ClientSize.Height) * 0.14f;
         path.AddArc(0, 0, corner, corner, 180, 90);
         path.AddArc(ClientSize.Width - corner, 0, corner, corner, 270, 90);
         path.AddArc(ClientSize.Width - corner, ClientSize.Height - corner,
@@ -121,29 +167,42 @@ internal sealed class LockStateOverlay : Form
         current.Show();
     }
 
-    internal static bool ShowImageForProcess(int processId, Image image)
+    internal static void ShowImage(Image image, Func<Rectangle> getClipBounds, bool large = false)
     {
-        if (processId == 0 || !TryGetMovieWindowBounds(processId,
-            out Rectangle movieBounds, out int movieDpi))
-            return false;
-
-        Rectangle bounds = CalculateImageBounds(movieBounds, movieDpi,
-            image.Size);
         current?.Close();
-        current = new LockStateOverlay(bounds, false, image);
+        current = new LockStateOverlay(Rectangle.Empty, false, image,
+            getClipBounds: getClipBounds, largeImage: large);
         current.Show();
-        return true;
     }
 
-    internal static bool ShowImageForWindow(Form window, Image image)
+    internal static Rectangle GetMovieClipBounds(int processId, IntPtr preferred,
+        ref IntPtr lastWindow)
     {
-        if (!window.IsHandleCreated || window.Bounds.IsEmpty)
+        if (processId == 0)
+            return Rectangle.Empty;
+        if (TryGetClipBounds(preferred, out Rectangle bounds))
+        {
+            lastWindow = preferred;
+            return bounds;
+        }
+        if (lastWindow != preferred && TryGetClipBounds(lastWindow, out bounds))
+            return bounds;
+        lastWindow = FindMovieWindow(processId, visibleOnly: true);
+        return TryGetClipBounds(lastWindow, out bounds) ? bounds : Rectangle.Empty;
+    }
+
+    private static bool TryGetClipBounds(IntPtr window, out Rectangle bounds)
+    {
+        bounds = Rectangle.Empty;
+        if (window == IntPtr.Zero || !IsWindowVisible(window))
             return false;
-        current?.Close();
-        current = new LockStateOverlay(CalculateImageBounds(window.Bounds,
-            (int)GetDpiForWindow(window.Handle), image.Size, widthPercent: 50), false, image);
-        current.Show();
-        return true;
+
+        if (DwmGetWindowAttribute(window, DwmExtendedFrameBounds,
+            out NativeRectangle frame, Marshal.SizeOf<NativeRectangle>()) == 0)
+            bounds = Rectangle.FromLTRB(frame.Left, frame.Top, frame.Right, frame.Bottom);
+        if (bounds.Width <= 0 || bounds.Height <= 0)
+            TryGetWindowBounds(window, out bounds);
+        return bounds.Width > 15 && bounds.Height > 15;
     }
 
     internal static void ShowTextForProcess(int processId, string text)
@@ -311,29 +370,94 @@ internal sealed class LockStateOverlay : Form
     }
 
     private static Rectangle CalculateImageBounds(Rectangle movieBounds,
-        int movieDpi, Size imageSize, int widthPercent = 30)
+        Size imageSize, Rectangle workingArea, bool large = false)
     {
-        int width = movieBounds.Height * widthPercent * movieDpi / (100 * (int)GetDpiForSystem());
-        int height = width * imageSize.Height / imageSize.Width;
-        return new Rectangle(
-            movieBounds.Left + (movieBounds.Width - width) / 2,
-            movieBounds.Top + (movieBounds.Height - height) / 2,
-            width, height);
+        Rectangle visibleClip = Rectangle.Intersect(movieBounds, workingArea);
+        if (visibleClip.Width <= 0 || visibleClip.Height <= 0)
+            return Rectangle.Empty;
+
+        // Both rectangles use physical pixels. Size the card consistently across clips and DPI settings.
+        double fraction = large ? 0.50 : 0.30;
+        double scale = Math.Min(workingArea.Height * fraction / imageSize.Height,
+            workingArea.Width * fraction / imageSize.Width);
+        int width = Math.Max(1, (int)Math.Round(imageSize.Width * scale));
+        int height = Math.Max(1, (int)Math.Round(imageSize.Height * scale));
+        int left = Math.Clamp(visibleClip.Left + (visibleClip.Width - width) / 2,
+            workingArea.Left, workingArea.Right - width);
+        int top = Math.Clamp(visibleClip.Top + (visibleClip.Height - height) / 2,
+            workingArea.Top, workingArea.Bottom - height);
+        return new Rectangle(left, top, width, height);
     }
 
     internal static bool VerifyImageSizing()
     {
-        int dpi = (int)GetDpiForSystem();
         Size image = new(100, 150);
-        Rectangle portrait = CalculateImageBounds(new Rectangle(100, 200, 300, 600), dpi, image);
-        Rectangle landscape = CalculateImageBounds(new Rectangle(100, 200, 1200, 600), dpi, image);
-        Rectangle enlarged = CalculateImageBounds(new Rectangle(100, 200, 600, 1200), dpi, image);
-        Rectangle custom = CalculateImageBounds(new Rectangle(100, 200, 300, 600), dpi, image, 50);
-        Rectangle customEnlarged = CalculateImageBounds(new Rectangle(100, 200, 600, 1200), dpi, image, 50);
-        return portrait == new Rectangle(160, 365, 180, 270) &&
-            portrait.Size == landscape.Size && enlarged.Size == new Size(360, 540) &&
-            custom == new Rectangle(100, 275, 300, 450) &&
-            customEnlarged == new Rectangle(100, 350, 600, 900);
+        Rectangle monitor = new(0, 0, 1920, 1080);
+        Rectangle compactClip = new(760, 340, 400, 400);
+        Rectangle expandedClip = new(360, 140, 1200, 800);
+        Rectangle card = CalculateImageBounds(compactClip, image, monitor);
+        Rectangle largeCard = CalculateImageBounds(compactClip, image, monitor, large: true);
+        Rectangle expandedCard = CalculateImageBounds(expandedClip, image, monitor);
+
+        Rectangle secondaryMonitor = new(-3840, 0, 3840, 2160);
+        Rectangle lowerClip = new(-2300, 1640, 760, 680);
+        Rectangle lowerCard = CalculateImageBounds(lowerClip, image, secondaryMonitor);
+        Rectangle largeLowerCard = CalculateImageBounds(lowerClip, image, secondaryMonitor, large: true);
+        Rectangle centeredCard = CalculateImageBounds(
+            new Rectangle(-2320, 720, 800, 720), image, secondaryMonitor);
+        Rectangle coveredTaskbar = CalculateImageBounds(
+            lowerClip, image, new Rectangle(-3840, 0, 3840, 2080));
+
+        Rectangle paddedClip = new(100, 100, 1200, 900);
+        Rectangle foreground = GetAlphaContentBounds(
+            [0, 0, 0, 0, 255, 0, 0, 0, 0, 0, 0, 0], new Size(4, 3), paddedClip);
+        return foreground == new Rectangle(100, 400, 300, 300) &&
+            CalculateImageBounds(foreground, image, monitor) == new Rectangle(142, 388, 216, 324) &&
+            MapContentBounds(foreground, paddedClip,
+                new Rectangle(-1200, 100, 600, 450)) == new Rectangle(-1200, 250, 150, 150) &&
+            GetAlphaContentBounds([0], new Size(1, 1), paddedClip).IsEmpty &&
+            card == new Rectangle(852, 378, 216, 324) &&
+            largeCard == new Rectangle(780, 270, 360, 540) &&
+            expandedCard == card &&
+            centeredCard == new Rectangle(-2136, 756, 432, 648) &&
+            lowerCard == new Rectangle(-2136, 1512, 432, 648) &&
+            largeLowerCard == new Rectangle(-2280, 1080, 720, 1080) &&
+            coveredTaskbar.Bottom == 2080 &&
+            CalculateImageBounds(new Rectangle(-2400, -300, 600, 400), image, monitor).IsEmpty;
+    }
+
+    internal static Rectangle GetAlphaContentBounds(ReadOnlySpan<byte> pixels,
+        Size mask, Rectangle frame)
+    {
+        int left = mask.Width, right = 0, top = mask.Height, bottom = 0;
+        for (int y = 0; y < mask.Height; y++)
+        {
+            for (int x = 0; x < mask.Width; x++)
+            {
+                if (pixels[y * mask.Width + x] < 128)
+                    continue;
+                left = Math.Min(left, x);
+                right = Math.Max(right, x + 1);
+                top = Math.Min(top, y);
+                bottom = Math.Max(bottom, y + 1);
+            }
+        }
+        if (right == 0)
+            return Rectangle.Empty;
+        return MapContentBounds(Rectangle.FromLTRB(left, top, right, bottom),
+            new Rectangle(Point.Empty, mask), frame);
+    }
+
+    internal static Rectangle MapContentBounds(Rectangle content, Rectangle source, Rectangle target)
+    {
+        Rectangle clipped = Rectangle.Intersect(content, source);
+        if (clipped.Width <= 0 || clipped.Height <= 0 || target.Width <= 0 || target.Height <= 0)
+            return Rectangle.Empty;
+        return Rectangle.FromLTRB(
+            target.Left + (int)((long)(clipped.Left - source.Left) * target.Width / source.Width),
+            target.Top + (int)((long)(clipped.Top - source.Top) * target.Height / source.Height),
+            target.Left + (int)(((long)(clipped.Right - source.Left) * target.Width + source.Width - 1) / source.Width),
+            target.Top + (int)(((long)(clipped.Bottom - source.Top) * target.Height + source.Height - 1) / source.Height));
     }
 
     private static Rectangle CalculateTextBounds(Rectangle movieBounds, int movieDpi)
@@ -427,9 +551,9 @@ internal sealed class LockStateOverlay : Form
             (int)GetDpiForSystem());
         Debug.Assert(bounds == new Rectangle(205, 455, 90, 90));
         Rectangle imageBounds = CalculateImageBounds(
-            new Rectangle(100, 200, 300, 600), (int)GetDpiForSystem(),
-            new Size(100, 150));
-        Debug.Assert(imageBounds == new Rectangle(160, 365, 180, 270));
+            new Rectangle(100, 200, 300, 600), new Size(100, 150),
+            new Rectangle(0, 0, 1920, 1080));
+        Debug.Assert(imageBounds == new Rectangle(142, 338, 216, 324));
         Rectangle textBounds = CalculateTextBounds(
             new Rectangle(100, 200, 300, 600), (int)GetDpiForSystem());
         Debug.Assert(textBounds == new Rectangle(227, 477, 45, 45));
@@ -473,6 +597,10 @@ internal sealed class LockStateOverlay : Form
 
     [DllImport("user32.dll")]
     private static extern bool GetWindowRect(IntPtr window, out NativeRectangle rectangle);
+
+    [DllImport("dwmapi.dll")]
+    private static extern int DwmGetWindowAttribute(IntPtr window, int attribute,
+        out NativeRectangle value, int size);
 
     [DllImport("user32.dll")]
     private static extern uint GetDpiForWindow(IntPtr window);

@@ -32,3 +32,9 @@ struct DesktopSelection
     std::uint64_t request = 0;
     wchar_t path[1024] = {};
 };
+
+struct DesktopSnapshotWithContentBounds
+{
+    DesktopSnapshot snapshot;
+    RECT contentBounds = {};
+};

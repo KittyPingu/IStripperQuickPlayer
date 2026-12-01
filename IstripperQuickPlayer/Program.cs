@@ -290,6 +290,7 @@ namespace IStripperQuickPlayer
             if (args.Length == 1 && args[0] == "--verify-desktop-playback")
             {
                 bool passed = DesktopPlaybackCoordinator.Verify() &&
+                    DesktopBridgeSnapshot.VerifyContentBounds() &&
                     PlaybackBridgeClient.VerifyProtocol() &&
                     PlaybackBridgeClient.VerifyDeadlineAsync().GetAwaiter().GetResult();
                 Console.WriteLine(passed ? "Desktop coordinator and transport checks passed." : "Desktop playback checks failed.");

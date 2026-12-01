@@ -342,7 +342,9 @@ namespace IStripperQuickPlayer
 
         private void actNowPlayingInfo()
         {
-            string cardTag = GetCardTagFromAnimationPath(nowPlayingPath);
+            CustomPlayerForm? player = customPlayer;
+            string path = player != null ? customPlayerAnimationPath : nowPlayingPath;
+            string cardTag = GetCardTagFromAnimationPath(path);
             ModelCard? card = Datastore.findCardByTag(cardTag);
             if (card == null)
                 return;
@@ -351,13 +353,68 @@ namespace IStripperQuickPlayer
                 : null;
             System.Drawing.Image? image = originalCover ??
                 (card.image ??= ModelsLstLoader.LoadCardImage(card));
-            if (image != null)
+            if (image == null)
+                return;
+
+            bool large = Volatile.Read(ref playerMode) == 1;
+            if (player != null)
             {
-                if (customPlayer != null)
-                    LockStateOverlay.ShowImageForWindow(customPlayer, image);
-                else
-                    LockStateOverlay.ShowImageForProcess(vghd_procID, image);
+                LockStateOverlay.ShowImage(image, () =>
+                    customPlayer == player && player.Visible && player.HasEstablishedBounds
+                        ? player.GetOverlayContentBounds()
+                        : Rectangle.Empty, large);
+                return;
             }
+
+            int processId = vghd_procID;
+            IntPtr movieWindow = IntPtr.Zero;
+            Task<DesktopBridgeSnapshot?>? contentRequest = null;
+            LockStateOverlay.ShowImage(image, () =>
+            {
+                if (customPlayer != null || nowPlayingPath != path || vghd_procID != processId)
+                    return Rectangle.Empty;
+                DesktopBridgeSnapshot? snapshot = Volatile.Read(ref desktopSnapshot);
+                IntPtr preferred = snapshot?.Path == path
+                    ? new IntPtr(unchecked((long)snapshot.Window))
+                    : IntPtr.Zero;
+                Rectangle frame = LockStateOverlay.GetMovieClipBounds(processId, preferred, ref movieWindow);
+                if (frame.IsEmpty)
+                    return frame;
+
+                if (contentRequest == null)
+                {
+                    if (playbackBridgeClient is not { IsConnected: true } client)
+                        return frame;
+                    contentRequest = Task.Run(() => ReadInfoOverlaySnapshot(client));
+                }
+                if (!contentRequest.IsCompleted)
+                    return Rectangle.Empty;
+                if (contentRequest.IsFaulted)
+                {
+                    System.Diagnostics.Debug.WriteLine(contentRequest.Exception);
+                    return frame;
+                }
+                if (contentRequest.IsCompletedSuccessfully &&
+                    contentRequest.Result is { } measured &&
+                    string.Equals(measured.Path, path, StringComparison.OrdinalIgnoreCase) &&
+                    measured.Window == unchecked((ulong)movieWindow.ToInt64()))
+                {
+                    Rectangle content = LockStateOverlay.MapContentBounds(
+                        measured.ContentBounds, measured.Bounds, frame);
+                    if (!content.IsEmpty)
+                        return content;
+                }
+                return frame;
+            }, large);
+        }
+
+        private static DesktopBridgeSnapshot? ReadInfoOverlaySnapshot(PlaybackBridgeClient client)
+        {
+            // Only the Info command requests the extended packet and its foreground scan.
+            byte[] packet = DesktopBridgeSnapshot.CreatePacket(DesktopBridgeSnapshot.PacketSizeWithContentBounds);
+            return client.CallRoundTrip("IStripperGetDesktopSnapshot", packet) >= 0
+                ? DesktopBridgeSnapshot.Parse(packet)
+                : null;
         }
 
         private async void actPanic()

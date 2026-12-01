@@ -10485,6 +10485,38 @@ namespace
         return mask.pixels[static_cast<std::size_t>(y) * mask.width + x] >= 128;
     }
 
+    RECT MovieMaskContentBounds(const MovieHitMask& mask, const RECT& frame, bool mirror)
+    {
+        if (mask.width <= 0 || mask.height <= 0 ||
+            mask.pixels.size() != static_cast<std::size_t>(mask.width) * mask.height ||
+            IsRectEmpty(&frame)) return {};
+        int left = mask.width, right = 0, top = mask.height, bottom = 0;
+        for (int y = 0; y < mask.height; ++y)
+            for (int x = 0; x < mask.width; ++x)
+                if (mask.pixels[static_cast<std::size_t>(y) * mask.width + x] >= 128)
+                {
+                    left = std::min(left, x);
+                    right = std::max(right, x + 1);
+                    top = std::min(top, y);
+                    bottom = std::max(bottom, y + 1);
+                }
+        if (right == 0) return {};
+        if (mirror)
+        {
+            const int originalLeft = left;
+            left = mask.width - right;
+            right = mask.width - originalLeft;
+        }
+        const long long width = frame.right - frame.left;
+        const long long height = frame.bottom - frame.top;
+        return {
+            frame.left + static_cast<LONG>(left * width / mask.width),
+            frame.top + static_cast<LONG>(top * height / mask.height),
+            frame.left + static_cast<LONG>((right * width + mask.width - 1) / mask.width),
+            frame.top + static_cast<LONG>((bottom * height + mask.height - 1) / mask.height)
+        };
+    }
+
     std::shared_ptr<const MovieHitMask> CpuMovieHitMask(HDC source, SIZE size, POINT origin)
     {
         DIBSECTION dib{};
@@ -10610,26 +10642,33 @@ namespace
         __finally { unlock(mutex); }
     }
 
-    bool IsPointOverVisibleMoviePixel(HWND window, POINT point)
+    std::shared_ptr<const MovieHitMask> CurrentWindowMovieMask(
+        HWND window, void* movie, bool mirror)
     {
-        RECT bounds{};
-        if (FAILED(DwmGetWindowAttribute(window, DWMWA_EXTENDED_FRAME_BOUNDS, &bounds, sizeof(bounds))))
-            return false;
-        if ((GetClassLongPtrW(window, GCL_STYLE) & CS_OWNDC) == 0)
+        if (!mirror)
         {
             std::shared_ptr<const MovieHitMask> cpuMask;
             AcquireSRWLockShared(&g_movieWindowLock);
             for (const auto& entry : g_movieWindows)
                 if (entry.window == window) { cpuMask = entry.cpuMask; break; }
             ReleaseSRWLockShared(&g_movieWindowLock);
-            return cpuMask && HitMovieMask(*cpuMask, bounds, point, false);
+            return cpuMask;
         }
         auto mask = std::atomic_load(&g_movieHitMask);
-        void* movie = ActiveMovie();
         if (mask == nullptr || mask->movie != movie || !IsMovie(movie) ||
             mask->animation != *reinterpret_cast<void**>(
-                reinterpret_cast<unsigned char*>(movie) + MovieAnimationOffset)) return false;
-        return HitMovieMask(*mask, bounds, point);
+                reinterpret_cast<unsigned char*>(movie) + MovieAnimationOffset)) return {};
+        return mask;
+    }
+
+    bool IsPointOverVisibleMoviePixel(HWND window, POINT point)
+    {
+        RECT bounds{};
+        if (FAILED(DwmGetWindowAttribute(window, DWMWA_EXTENDED_FRAME_BOUNDS, &bounds, sizeof(bounds))))
+            return false;
+        const bool mirror = (GetClassLongPtrW(window, GCL_STYLE) & CS_OWNDC) != 0;
+        const auto mask = CurrentWindowMovieMask(window, mirror ? ActiveMovie() : nullptr, mirror);
+        return mask && HitMovieMask(*mask, bounds, point, mirror);
     }
 
     bool PrimeAnimationAlphaIndex(void* animation, int currentFrame)
@@ -15558,8 +15597,13 @@ namespace
 
     HRESULT ReadDesktopSnapshot(DesktopSnapshot* packet)
     {
-        if (!packet || packet->size != sizeof(DesktopSnapshot) || packet->version != 1) return E_INVALIDARG;
-        DesktopSnapshot snapshot;
+        if (!packet || packet->version != 1) return E_INVALIDARG;
+        const auto packetSize = packet->size;
+        const bool includeContent = packetSize == sizeof(DesktopSnapshotWithContentBounds);
+        if (!includeContent && packetSize != sizeof(DesktopSnapshot)) return E_INVALIDARG;
+        DesktopSnapshotWithContentBounds response;
+        auto& snapshot = response.snapshot;
+        snapshot.size = packetSize;
         void* movie = ActiveMovie();
         if (IsFullScreenModeActive()) movie = nullptr;
         if (movie != nullptr && IsActiveMovieCandidate(movie))
@@ -15617,6 +15661,12 @@ namespace
             if (FAILED(DwmGetWindowAttribute(selected, DWMWA_EXTENDED_FRAME_BOUNDS,
                 &snapshot.bounds, sizeof(snapshot.bounds))))
                 GetWindowRect(selected, &snapshot.bounds);
+            if (includeContent)
+            {
+                const bool mirror = (GetClassLongPtrW(selected, GCL_STYLE) & CS_OWNDC) != 0;
+                if (const auto mask = CurrentWindowMovieMask(selected, movie, mirror))
+                    response.contentBounds = MovieMaskContentBounds(*mask, snapshot.bounds, mirror);
+            }
             MONITORINFOEXW monitor = {};
             monitor.cbSize = sizeof(monitor);
             if (GetMonitorInfoW(MonitorFromWindow(selected, MONITOR_DEFAULTTONEAREST), &monitor))
@@ -15626,7 +15676,7 @@ namespace
             snapshot.dpi = getDpi == nullptr ? 96 : getDpi(selected);
             snapshot.moving = InterlockedCompareExchangePointer(&g_nativeDragWindow, nullptr, nullptr) == selected;
         }
-        *packet = snapshot;
+        std::memcpy(packet, &response, packetSize);
         return BridgeSuccess;
     }
 }

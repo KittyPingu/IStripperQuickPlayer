@@ -108,6 +108,7 @@ internal sealed class CustomPlayerForm : Form
     }
     PairedRenderer? renderer;
     AlphaHitMap? hitTestAlpha;
+    int overlayHitMapRequested;
     volatile bool paused, locked, clickThroughLocked, pointerClickThrough, wheelResize,
         allowWheelWhileLocked;
     bool? mouseTransparent;
@@ -137,6 +138,14 @@ internal sealed class CustomPlayerForm : Form
         : Math.Min(requestedRangeEndSeconds, renderer.Duration);
     internal bool HasEstablishedBounds =>
         IsEstablishedWindow(windowConfigured, Width, Height);
+    internal Rectangle GetOverlayContentBounds()
+    {
+        Interlocked.Exchange(ref overlayHitMapRequested, 1);
+        Rectangle frame = RectangleToScreen(ClientRectangle);
+        AlphaHitMap? alpha = Volatile.Read(ref hitTestAlpha);
+        return alpha == null ? Rectangle.Empty : LockStateOverlay.GetAlphaContentBounds(
+            alpha.Pixels, new Size(alpha.Width, alpha.Height), frame);
+    }
     internal long DiagnosticId => diagnosticId;
     internal double CurrentSeconds => Math.Max(0,
         (renderer?.CurrentTime ?? rangeStartSeconds) - rangeStartSeconds);
@@ -447,12 +456,13 @@ internal sealed class CustomPlayerForm : Form
                         this, EventArgs.Empty));
                 }
                 bool captureHitMap = hoverDelayMs > 0 || !(locked && clickThroughLocked) ||
-                    allowWheelWhileLocked;
+                    allowWheelWhileLocked || Volatile.Read(ref overlayHitMapRequested) != 0;
                 if (renderer.TryRenderDue(captureHitMap, out AlphaHitMap? alpha))
                 {
                     if (alpha != null)
                     {
                         Volatile.Write(ref hitTestAlpha, alpha);
+                        Interlocked.Exchange(ref overlayHitMapRequested, 0);
                         QueuePointerTransparencyRefresh();
                     }
                     if (!firstFramePresented)

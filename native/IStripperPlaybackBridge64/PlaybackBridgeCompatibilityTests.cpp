@@ -437,6 +437,22 @@ int wmain(int argc, wchar_t** argv)
             alpha[(secondRow * 4 + 2) * 4 + 3] = 255;
             const auto mask = CpuMovieHitMask(source, SIZE{ 2, 2 }, POINT{ 1, 1 });
             const RECT bounds = { -200, 100, 0, 300 };
+            MovieHitMask padded;
+            padded.width = 4;
+            padded.height = 3;
+            padded.pixels = { 0, 0, 0, 0, 255, 0, 0, 0, 0, 0, 0, 0 };
+            const RECT frame = { -1200, 100, 0, 1000 };
+            const RECT cpuContent = { -1200, 400, -900, 700 };
+            const RECT glContent = { -300, 400, 0, 700 };
+            const RECT cpuActual = MovieMaskContentBounds(padded, frame, false);
+            const RECT glActual = MovieMaskContentBounds(padded, frame, true);
+            if (!EqualRect(&cpuActual, &cpuContent) || !EqualRect(&glActual, &glContent))
+                return 160;
+            padded.pixels[4] = 0;
+            const RECT transparent = MovieMaskContentBounds(padded, frame, false);
+            if (!IsRectEmpty(&transparent) ||
+                offsetof(DesktopSnapshotWithContentBounds, contentBounds) != 2208 ||
+                sizeof(DesktopSnapshotWithContentBounds) != 2224) return 160;
             passed = passed && mask && mask->pixels == std::vector<unsigned char>({ 255, 0, 0, 255 }) &&
                 HitMovieMask(*mask, bounds, POINT{ -190, 110 }, false) &&
                 !HitMovieMask(*mask, bounds, POINT{ -10, 110 }, false) &&
