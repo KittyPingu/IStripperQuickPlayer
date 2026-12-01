@@ -819,6 +819,9 @@ namespace IStripperQuickPlayer
                 Environment.ExitCode = AppOptions.VerifyParser() ? 0 : 1;
                 return;
             }
+            if (args.Length == 0 && string.Equals(Path.GetFileNameWithoutExtension(Environment.ProcessPath),
+                    "QuickPlayer.NowPlaying", StringComparison.OrdinalIgnoreCase))
+                args = ["--now-playing"];
             if (!AppOptions.TryParse(args, out AppOptions options,
                     out string optionError))
             {
@@ -1661,7 +1664,7 @@ namespace IStripperQuickPlayer
 
     }
 
-    internal sealed record AppOptions(bool ApiOnly, int ApiPort)
+    internal sealed record AppOptions(bool ApiOnly, int ApiPort, bool NowPlayingOnly = false)
     {
         internal const int DefaultApiPort = 17871;
 
@@ -1671,6 +1674,12 @@ namespace IStripperQuickPlayer
         internal static bool TryParse(string[] args, out AppOptions options,
             out string error)
         {
+            if (args.Length == 1 && args[0].Equals("--now-playing", StringComparison.OrdinalIgnoreCase))
+            {
+                options = new(true, DefaultApiPort, NowPlayingOnly: true);
+                error = "";
+                return true;
+            }
             bool apiOnly = false;
             bool apiOnlySeen = false;
             int apiPort = DefaultApiPort;
@@ -1729,6 +1738,8 @@ namespace IStripperQuickPlayer
             return
                 TryParse([], out AppOptions defaults, out _) &&
                 defaults == Default &&
+                TryParse(["--now-playing"], out var publisher, out _) &&
+                publisher == new AppOptions(true, DefaultApiPort, true) &&
                 TryParse(["--api-only"],
                     out AppOptions headless, out _) &&
                 headless == new AppOptions(true, DefaultApiPort) &&

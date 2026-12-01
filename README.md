@@ -305,6 +305,18 @@ troubleshooting. The
 [technical reference](docs/custom-shows.md) contains exact commands, pinned
 versions, schemas, licences, and diagnostics.
 
+## QuickPlayer Now Playing
+
+Open **QuickPlayer Now Playing** from the Start menu or run
+`QuickPlayer.NowPlaying.exe` from the application folder to show native iStripper
+playback in Windows media controls. It runs in the tray, reads the current
+card's details and cover on demand, and supports play, pause, and seeking when
+available for the clip and account. Choose **Quit** from its tray menu to exit.
+
+The launcher shares QuickPlayer's installed files. Quit the full player or
+API-only instance before switching to Now Playing, and quit Now Playing before
+opening the full player.
+
 ## REST API
 
 QuickPlayer provides an authenticated local API for playback, library, and

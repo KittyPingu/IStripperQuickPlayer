@@ -15,6 +15,28 @@ public partial class Form1
     private SystemMediaTransportControls? windowsMediaControls;
 
     private bool mediaSeekEnabled;
+    private ModelCard? standaloneCard;
+    private string standaloneTag = "";
+
+    private PublishedStatus ReadStandaloneMediaStatus()
+    {
+        var desktop = Volatile.Read(ref desktopSnapshot);
+        string tag = GetCardTagFromAnimationPath(desktop?.Path ?? "");
+        if (tag != standaloneTag)
+        {
+            standaloneTag = tag;
+            standaloneCard = ModelsLstLoader.LoadNowPlayingCard(tag);
+        }
+        string state = tag.Length == 0 ? "stopped" : desktop?.State switch
+        {
+            3 => "playing",
+            4 => "paused",
+            _ => "unavailable"
+        };
+        return new(new(state, standaloneCard?.modelName, standaloneCard?.outfit, tag, tag,
+                desktop?.Elapsed ?? 0, desktop?.Duration ?? 0, requestedPlaybackSpeed),
+            new(panicActive, desktop?.SeekReady == 1, playbackControlsAvailableForAccount && playbackBridgeLoaded));
+    }
 
     private void ConfigureMediaPublishing()
     {
@@ -157,13 +179,13 @@ public partial class Form1
         int ElapsedMilliseconds, int DurationMilliseconds, double Speed);
     private sealed record PublishedPlayer(bool Panic, bool SeekReady, bool PlaybackControlsAvailable);
 
-    private static RandomAccessStreamReference? CreateCardThumbnail(string? cardTag)
+    private RandomAccessStreamReference? CreateCardThumbnail(string? cardTag)
     {
         if (string.IsNullOrEmpty(cardTag))
             return null;
         try
         {
-            var card = Datastore.findCardByTag(cardTag.Split('-')[0]);
+            var card = nowPlayingOnly ? standaloneCard : Datastore.findCardByTag(cardTag.Split('-')[0]);
             if (card == null)
                 return null;
             using var loaded = card.image == null ? ModelsLstLoader.LoadCardImage(card) : null;
@@ -197,11 +219,12 @@ public partial class Form1
 
     private async Task PublishMediaStatusAsync(CancellationToken token)
     {
-        using var client = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false, UseProxy = false })
+        using var client = nowPlayingOnly ? null : new HttpClient(new HttpClientHandler { AllowAutoRedirect = false, UseProxy = false })
         {
             Timeout = TimeSpan.FromSeconds(3)
         };
-        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", restApiToken);
+        if (client != null)
+            client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", restApiToken);
         var endpoint = new Uri($"http://127.0.0.1:{restApiPort}/api/v1/status");
         PublishedPlayback? last = null;
         try
@@ -210,7 +233,8 @@ public partial class Form1
             {
                 try
                 {
-                    var status = await client.GetFromJsonAsync<PublishedStatus>(endpoint, token);
+                    var status = client == null ? ReadStandaloneMediaStatus() :
+                        await client.GetFromJsonAsync<PublishedStatus>(endpoint, token);
                     token.ThrowIfCancellationRequested();
                     var playback = status?.Playing;
                     if (status?.Player?.Panic != false || playback?.State is not ("playing" or "paused"))

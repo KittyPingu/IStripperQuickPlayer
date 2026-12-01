@@ -29,6 +29,7 @@ namespace IStripperQuickPlayer
     public partial class Form1 : Form
     {
         private readonly bool apiOnlyMode;
+        private readonly bool nowPlayingOnly;
         private readonly int restApiPort;
         private NotifyIcon? apiOnlyNotifyIcon;
         private ContextMenuStrip? apiOnlyContextMenu;
@@ -580,6 +581,7 @@ namespace IStripperQuickPlayer
         internal Form1(AppOptions options)
         {
             apiOnlyMode = options.ApiOnly;
+            nowPlayingOnly = options.NowPlayingOnly;
             restApiPort = options.ApiPort;
 #if DEBUG
             if (!apiOnlyMode)
@@ -1098,7 +1100,7 @@ namespace IStripperQuickPlayer
 
         private void InitializeApiOnlyShell()
         {
-            Text = "iStripper QuickPlayer API";
+            Text = nowPlayingOnly ? "QuickPlayer Now Playing" : "iStripper QuickPlayer API";
             Icon = Properties.Resources.df2284943cc77e7e1a5fa6a0da8ca265;
             ShowInTaskbar = false;
             FormBorderStyle = FormBorderStyle.None;
@@ -1115,7 +1117,7 @@ namespace IStripperQuickPlayer
             {
                 ContextMenuStrip = apiOnlyContextMenu,
                 Icon = Properties.Resources.df2284943cc77e7e1a5fa6a0da8ca265,
-                Text = $"QuickPlayer API - 127.0.0.1:{restApiPort}"
+                Text = nowPlayingOnly ? Text : $"QuickPlayer API - 127.0.0.1:{restApiPort}"
             };
 
             Load += Form1_Load;
@@ -1126,6 +1128,15 @@ namespace IStripperQuickPlayer
         {
             culture.NumberFormat.NumberDecimalSeparator = ".";
             playerlocked = false;
+            if (nowPlayingOnly)
+            {
+                RefreshPlaybackControlVisibility();
+                apiOnlyNotifyIcon!.Visible = true;
+                StartMediaPublishing();
+                _ = Task.Run(SetupRegHooks);
+                BeginInvoke((Action)Hide);
+                return;
+            }
             // Empty manual queues do not intercept iStripper; keeping the
             // process-local queue enabled makes an explicit API add effective.
             Properties.Settings.Default.EnablePlayQueue = true;
@@ -4305,7 +4316,7 @@ namespace IStripperQuickPlayer
                     "The clip's decoders are not ready to seek yet.");
             }
             int total = RequirePlaybackResult("IStripperGetTotalMilliseconds");
-            if (SeekTargetReachesEnd(requestedTarget, total))
+            if (!nowPlayingOnly && SeekTargetReachesEnd(requestedTarget, total))
             {
                 if (apiOnlyMode)
                     PlayNextApiOnlyClip();
@@ -5000,6 +5011,7 @@ namespace IStripperQuickPlayer
 
         private void ShowNowPlaying(string path, bool doWallpaper = false)
         {
+            if (nowPlayingOnly) return;
             try
             {
                 if (path == nowPlayingPath &&
@@ -5460,7 +5472,7 @@ namespace IStripperQuickPlayer
             }
             await Task.Run(() => playbackBridgeClient?.Dispose());
             playbackBridgeClient = null;
-            SaveMyData();
+            if (!nowPlayingOnly) SaveMyData();
             apiOnlyNotifyIcon?.Dispose();
             apiOnlyNotifyIcon = null;
             apiOnlyContextMenu?.Dispose();

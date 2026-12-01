@@ -704,6 +704,19 @@ namespace IStripperQuickPlayer.BLL
                          .Select(w => w.Substring(0,1).ToUpper() + w.Substring(1).ToLower()));
         }
 
+        internal static ModelCard? LoadNowPlayingCard(string tag)
+        {
+            if (tag.Length == 0 || !tag.All(c => char.IsAsciiLetterOrDigit(c) || c == '_'))
+                return null;
+            var xml = loadCardXML(getDataFolderPath(), tag);
+            return new ModelCard
+            {
+                name = tag,
+                modelName = xml?.GetElementsByTagName("name")[0]?.InnerText,
+                outfit = xml?.GetElementsByTagName("outfit")[0]?.InnerText ?? tag
+            };
+        }
+
         internal static Image? LoadCardImage(ModelCard card) =>
             LoadCardImage(card, getDataFolderPath());
 

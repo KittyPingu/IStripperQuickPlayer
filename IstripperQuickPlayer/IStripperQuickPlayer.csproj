@@ -286,4 +286,11 @@
             Files="$(PublishDir)custom-shows\videomama_worker.py;$(PublishDir)custom-shows\benchmark_videomama.py" />
   </Target>
 	
+  <!-- Both launchers share the application assembly and runtime. -->
+  <Target Name="BuildNowPlayingLauncher" AfterTargets="Build" Condition="'$(UseAppHost)' == 'true'">
+    <Copy SourceFiles="$(TargetDir)$(AssemblyName).exe" DestinationFiles="$(TargetDir)QuickPlayer.NowPlaying.exe" SkipUnchangedFiles="true" />
+  </Target>
+  <Target Name="PublishNowPlayingLauncher" AfterTargets="Publish" Condition="'$(UseAppHost)' == 'true'">
+    <Copy SourceFiles="$(PublishDir)$(AssemblyName).exe" DestinationFiles="$(PublishDir)QuickPlayer.NowPlaying.exe" />
+  </Target>
 </Project>

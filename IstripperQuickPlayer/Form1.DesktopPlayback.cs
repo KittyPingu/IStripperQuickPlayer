@@ -239,13 +239,13 @@ public partial class Form1
             if (!RequestAnimationPlayback(prepared.Path)) desktopPlayback.Cancel(request.Id);
             return;
         }
-        if (completed && snapshot.Instance == snapshot.CompletedInstance && prepared == null &&
+        if (!nowPlayingOnly && completed && snapshot.Instance == snapshot.CompletedInstance && prepared == null &&
             desktopPlayback.Pending == null && !panicActive && Properties.Settings.Default.EnablePlayQueue)
         {
             GetNextClip(null, previousPath);
             return;
         }
-        if (playbackMovieRegistered && desktopPlayback.Pending == null && desktopPlayback.Prepared == null && !panicActive)
+        if (!nowPlayingOnly && playbackMovieRegistered && desktopPlayback.Pending == null && desktopPlayback.Prepared == null && !panicActive)
             PrepareDesktopQueueSelection();
         if (!apiOnlyMode)
         {

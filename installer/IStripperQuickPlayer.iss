@@ -46,6 +46,7 @@ Source: "{#SceneSourceDir}\*"; DestDir: "{localappdata}\vghd\data\scenes\Midnigh
 Name: "desktopicon"; Description: "Create a &desktop shortcut"; GroupDescription: "Additional shortcuts:"; Flags: unchecked
 
 [Icons]
+Name: "{autoprograms}\QuickPlayer Now Playing"; Filename: "{app}\QuickPlayer.NowPlaying.exe"
 Name: "{autoprograms}\{#AppName}"; Filename: "{app}\{#AppExeName}"
 Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExeName}"; Tasks: desktopicon
 
