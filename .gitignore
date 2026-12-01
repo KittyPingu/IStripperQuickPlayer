@@ -380,6 +380,7 @@ FodyWeavers.xsd
 !/IstripperQuickPlayer/RtxVideo.cs
 !/IstripperQuickPlayer/Form1.PlayQueue.cs
 !/IstripperQuickPlayer/Form1.LibraryCleanup.cs
+!/IstripperQuickPlayer/PhotoSlideshow.cs
 !/IstripperQuickPlayer/Form1.MediaPublishing.cs
 !/IstripperQuickPlayer/Form1.RestApi.cs
 !/IstripperQuickPlayer/Form1.DressingRooms.cs

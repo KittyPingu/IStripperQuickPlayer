@@ -13,6 +13,7 @@ namespace IStripperQuickPlayer
 {
     public partial class PhotoViewer : Form
     {
+        private readonly ToolStripButton startSlideshow = new("Slideshow") { Enabled = false, ToolTipText = "Start full-screen slideshow (Esc to exit)" };
         private CardPhotos? photos;
         private Bitmap[] thumbs = Array.Empty<Bitmap>();
 
@@ -25,6 +26,16 @@ namespace IStripperQuickPlayer
         public PhotoViewer()
         {
             InitializeComponent();
+            var toolbar = new ToolStrip { GripStyle = ToolStripGripStyle.Hidden, Dock = DockStyle.Top };
+            toolbar.Items.Add(startSlideshow);
+            Controls.Add(toolbar);
+            startSlideshow.Click += (_, _) =>
+            {
+                if (photos == null) return;
+                int start = listView1.SelectedIndices.Count == 0 ? 0 : listView1.SelectedIndices[0];
+                using var slideshow = new PhotoSlideshow(photos, start, Screen.FromControl(this).Bounds);
+                slideshow.ShowDialog(this);
+            };
             SetSkin();
             FormClosed += (_, _) =>
             {
@@ -38,6 +49,7 @@ namespace IStripperQuickPlayer
         internal PhotoViewer(CardPhotos photos) : this()
         {
             this.photos = photos;
+            startSlideshow.Enabled = photos.getNumberOfPhotos() > 0;
         }
 
         internal async Task PopulateAsync()
@@ -98,8 +110,7 @@ namespace IStripperQuickPlayer
         private void listView1_DoubleClick(object sender, EventArgs e)
         {
             if (photos == null || listView1.SelectedItems.Count == 0) return;
-            ImageView img = new ImageView();
-            img.LoadImage(photos.getPhoto(listView1.SelectedItems[0].Index));
+            ImageView img = new ImageView(photos, listView1.SelectedItems[0].Index);
             img.Show();
         }
     }

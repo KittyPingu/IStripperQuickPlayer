@@ -15,6 +15,9 @@
         {
             if (disposing && (components != null))
             {
+                var image = viewer.Image;
+                viewer.Image = null;
+                image?.Dispose();
                 components.Dispose();
             }
             base.Dispose(disposing);
