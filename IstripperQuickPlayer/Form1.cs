@@ -3966,17 +3966,19 @@ namespace IStripperQuickPlayer
             RequirePlaybackResult("IStripperSetPlayRate", bits);
         }
 
-        private async Task<bool> TogglePlaybackPauseAsync()
+        private async Task<bool> TogglePlaybackPauseAsync(bool? pause = null)
         {
             if (customPlayer != null)
             {
-                customPlayer.TogglePause();
+                customPlayer.SetPaused(pause ?? !customPlayer.Paused);
                 SetPlaybackStatus(customPlayer.Paused ? "Paused." : "Playing.");
                 return true;
             }
             return await RunPlaybackOperationAsync(_ =>
             {
                 int state = RequirePlaybackResult("IStripperGetState");
+                if ((state == 4 && pause == true) || (state == 3 && pause == false))
+                    return Task.CompletedTask;
                 if (state == 3)
                 {
                     RequirePlaybackResult("IStripperPause");

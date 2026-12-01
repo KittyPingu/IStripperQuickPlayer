@@ -1140,6 +1140,14 @@ namespace IStripperQuickPlayer.Properties {
         [global::System.Configuration.UserScopedSettingAttribute()]
         [global::System.Diagnostics.DebuggerNonUserCodeAttribute()]
         [global::System.Configuration.DefaultSettingValueAttribute("False")]
+        public bool ShareNowPlayingWithWindows {
+            get { return (bool)this["ShareNowPlayingWithWindows"]; }
+            set { this["ShareNowPlayingWithWindows"] = value; }
+        }
+
+        [global::System.Configuration.UserScopedSettingAttribute()]
+        [global::System.Diagnostics.DebuggerNonUserCodeAttribute()]
+        [global::System.Configuration.DefaultSettingValueAttribute("False")]
         public bool UseMetricMeasurements {
             get {
                 return ((bool)(this["UseMetricMeasurements"]));

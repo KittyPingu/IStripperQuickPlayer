@@ -65,19 +65,14 @@ internal sealed class CustomPlayerForm : Form
     readonly System.Windows.Forms.Timer settleTimer = new() { Interval = 15 };
     readonly Stopwatch settleClock = new();
     static readonly Cursor hoverReadyCursor = LoadHoverReadyCursor();
-    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-    static extern IntPtr LoadLibraryEx(string fileName, IntPtr file, uint flags);
-    [DllImport("user32.dll", EntryPoint = "LoadCursorW", SetLastError = true)]
-    static extern IntPtr LoadCursor(IntPtr instance, IntPtr resource);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    static extern IntPtr LoadCursorFromFile(string fileName);
+
     static Cursor LoadHoverReadyCursor()
     {
-        // Use the bridge's native color cursor loader; its shared resource stays loaded for the process lifetime.
-        IntPtr module = LoadLibraryEx(Path.Combine(AppContext.BaseDirectory,
-            "IStripperPlaybackBridge64.dll"), IntPtr.Zero, 0x22); // Data/image resources only.
-        if (module == IntPtr.Zero) throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
-        IntPtr handle = LoadCursor(module, new IntPtr(101));
-        if (handle == IntPtr.Zero) throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
-        return new Cursor(handle);
+        IntPtr handle = LoadCursorFromFile(Path.Combine(AppContext.BaseDirectory,
+            "Resources", "HoverReady.cur"));
+        return handle == IntPtr.Zero ? Cursors.Hand : new Cursor(handle);
     }
 
     readonly System.Windows.Forms.Timer hoverTimer = new() { Interval = 50 };

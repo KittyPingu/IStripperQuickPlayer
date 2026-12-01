@@ -37,6 +37,7 @@
     <TransformOutOfDateOnly>false</TransformOutOfDateOnly>
   </PropertyGroup>
   <ItemGroup>
+    <None Update="Resources\HoverReady.cur" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="df2284943cc77e7e1a5fa6a0da8ca265.ico" />
     <Content Include="..\tools\custom-shows\rvm_worker.py" Link="custom-shows\rvm_worker.py">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>

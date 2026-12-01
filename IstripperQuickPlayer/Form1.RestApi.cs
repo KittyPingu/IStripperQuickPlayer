@@ -102,6 +102,7 @@ namespace IStripperQuickPlayer
                 restApiListener.Start();
                 restApiTask = Task.Run(() => RunRestApiAsync(
                     restApiListener, restApiLifetime.Token));
+                ConfigureMediaPublishing();
                 Debug.WriteLine(
                     $"REST API listening on http://127.0.0.1:{restApiPort}/");
             }
@@ -135,6 +136,7 @@ namespace IStripperQuickPlayer
 
         private void StopRestApi()
         {
+            StopMediaPublishing();
             restApiLifetime?.Cancel();
             restApiListener?.Close();
             restApiListener = null;
